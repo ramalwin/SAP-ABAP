@@ -1,0 +1,677 @@
+CLASS zcl_stp_gpr_autoplant_aj DEFINITION
+  PUBLIC FINAL
+  CREATE PUBLIC.
+
+  PUBLIC SECTION.
+    TYPES: BEGIN OF ty_sender,
+             low TYPE ad_smtpadr,
+           END OF ty_sender.
+    TYPES ty_sender_tt TYPE STANDARD TABLE OF ty_sender WITH EMPTY KEY.
+    TYPES tt_templ_val TYPE if_apj_dt_exec_object=>tt_templ_val.
+    TYPES ty_data      TYPE STANDARD TABLE OF zib_stp_goodsreceiptprocessing.
+
+    CLASS-DATA lv_exmod TYPE abap_boolean.
+    CLASS-DATA lv_FIORI TYPE abap_boolean.
+
+    DATA gt_bussinessdata TYPE STANDARD TABLE OF zib_stp_goodsreceiptprocessing.
+    DATA lo_log           TYPE REF TO if_bali_log.
+
+    CONSTANTS: BEGIN OF ty_c_app,
+                 kzbew_b          TYPE kzbew                      VALUE 'B',
+                 parameter_name_P TYPE apj_job_parameter_name     VALUE 'PLANT',
+                 parameter_name_D TYPE apj_job_parameter_name     VALUE 'DOC_TYPE',
+                 sign             TYPE apj_sign                   VALUE 'I',
+                 option           TYPE apj_option                 VALUE 'EQ',
+                 nam_PLANT        TYPE rvari_vnam                 VALUE 'ZSTP_40549_PLANT',
+                 nam_EMAIL        TYPE rvari_vnam                 VALUE 'ZSTP_40549_EMAILID',
+                 nam_POTY         TYPE rvari_vnam                 VALUE 'ZSTP_40549_POTYPE',
+                 sobkz_q          TYPE sobkz                      VALUE 'Q',
+                 bwart_101        TYPE bwart                      VALUE '101',
+                 code_01          TYPE gm_code                    VALUE '01',
+                 job_text         TYPE cl_apj_rt_api=>ty_job_text VALUE 'testjob',
+                 jobtext          TYPE cl_apj_rt_api=>ty_job_text VALUE 'jobtext',
+                 poty_zub         TYPE mm_purchaseordertype       VALUE 'ZUB',
+                 raw_type         TYPE so_obj_tp                  VALUE 'RAW',
+                 XLX_type         TYPE soodk-objtp                VALUE 'xlx',
+               END OF ty_c_app.
+
+    TYPES: BEGIN OF ty_log,
+             purchaseorder             TYPE vdm_purchaseorder,
+             purchaseorderitem         TYPE vdm_purchaseorderitem,
+             deliverydocument          TYPE vbeln_vl,
+             deliverydocumentitem      TYPE posnr_vl,
+             purchaseordertype         TYPE mm_purchaseordertype,
+             creationdate              TYPE mmpur_erdat,
+             supplier                  TYPE md_supplier,
+             plant                     TYPE ewerk,
+             materialgroup             TYPE matkl,
+             material                  TYPE matnr,
+             productname               TYPE productdescription,
+             valuationtype             TYPE bwtar_d,
+             companycode               TYPE bukrs,
+             purchaseorderquantityunit TYPE bstme,
+             orderquantity             TYPE bstmg,
+             actualdeliveryquantity    TYPE lfimg,
+             wbselement                TYPE ps_posid_edit,
+             message                   TYPE bapi_msg,
+           END OF ty_log.
+    TYPES ty_log_tt TYPE STANDARD TABLE OF ty_log WITH EMPTY KEY.
+
+    DATA message TYPE STANDARD TABLE OF ty_log WITH EMPTY KEY.
+
+    INTERFACES if_apj_dt_exec_object.
+    INTERFACES if_apj_rt_exec_object.
+    INTERFACES if_apj_rt_value_help_exit.
+    INTERFACES if_apj_rt_job_notif_exit.
+    INTERFACES if_apj_jt_check.
+
+    CLASS-METHODS bapi_call IMPORTING li_data            TYPE ty_data
+                            EXPORTING e_MATERIALDOCUMENT TYPE    bapi2017_gm_head_ret-mat_doc
+                                      e_MATDOCUMENTYEAR  TYPE    bapi2017_gm_head_ret-doc_year
+                                      ET_rturn           TYPE bapiret2_T.
+
+    METHODS bussiness_logic IMPORTING app_job_param TYPE if_apj_dt_exec_object=>tt_templ_val.
+
+    METHODS itab_to_xstring
+      IMPORTING ir_data_ref       TYPE REF TO data
+      RETURNING VALUE(rv_xstring) TYPE xstring.
+
+    METHODS send_mail
+      IMPORTING li_errors  TYPE ty_log_tt    OPTIONAL
+                li_sender  TYPE ty_sender_tt OPTIONAL
+                iv_subject TYPE string       OPTIONAL
+                iv_body    TYPE string       OPTIONAL.
+
+
+ENDCLASS.
+
+
+CLASS zcl_stp_gpr_autoplant_aj IMPLEMENTATION.
+  METHOD if_apj_dt_exec_object~get_parameters.
+    et_parameter_def = VALUE #( ( selname        = 'PLANT'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'WERKS_D'
+                                  length         = 15
+                                  param_text     = 'Plant'(t02) )
+                                ( selname        = 'DOC_TYPE'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'T161-BSART'
+                                  length         = 4
+                                  param_text     = 'Document Type'    )
+                                ( selname        = 'MAT_GROUP'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'MATKL'
+                                  length         = 9
+                                  param_text     = 'Material Group' )
+                                ( selname        = 'SUPPLIER'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'LIFNR'
+                                  length         = 10
+                                  param_text     = 'Supplier'  )
+                                ( selname        = 'EXE_MODE'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'FLAG'
+                                  length         = 1
+                                  param_text     = 'Execution Mode'
+                                  checkbox_ind   = abap_true )
+                                ( selname        = 'PO_DATE'
+                                  kind           = if_apj_dt_exec_object=>select_option
+                                  datatype       = 'D'
+                                  component_type = 'CO_GLTRP'
+                                  length         = 8
+                                  param_text     = 'Po Creation Date' )
+                                ( selname        = 'WBSELEMENT'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'PS_POSID_EDIT'
+                                  length         = 24
+                                  param_text     = 'WBS Element'(t01) )
+                                ( selname        = 'MATERIAL'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'MATNR'
+                                  length         = 20
+                                  param_text     = 'Material' )
+                                ( selname        = 'DELIVERY_NUM'
+                                  kind           = CONV string( if_apj_dt_exec_object=>parameter )
+                                  datatype       = 'C'
+                                  component_type = 'VBELN'
+                                  length         = 20
+                                  param_text     = 'Delivery Number' ) ).
+  ENDMETHOD.
+
+  METHOD if_apj_rt_exec_object~execute.
+    " -------------------------------------------------------------------
+    " Program Declaration
+    " -------------------------------------------------------------------
+    " Program ID-  ZC_stp_GRPosting
+    " Program Title- Goods Receipt Processing - Automate GR in PROJ plant
+    " Created by-    00536840
+    " Creation Date- 10/12/2025
+    " Object ID-     SAPPHO-40549
+    " Description-   Custom Fiori App for Goods Receipt Processing - Automate GR in PROJ plant/Backgroud app
+    " -------------------------------------------------------------------
+    " Modification History
+    " -------------------------------------------------------------------
+    " Date         USERID      REQ#        Transport#     Description
+    " -------------------------------------------------------------------
+    " 10/12/2025  00536840   SAPPHO-40549   DE2K971394, DE2K971392     Initial Development
+    " -------------------------------------------------------------------
+
+    TRY.
+        lo_log = cl_bali_log=>create_with_header( cl_bali_header_setter=>create( object    = 'ZGRP'
+                                                                                 subobject = 'ZGRP_FAIL'  ) ).
+        DATA(l_free_text) = cl_bali_free_text_setter=>create( severity = if_bali_constants=>c_severity_information
+                                                              text     = TEXT-t03 ).
+      CATCH cx_bali_runtime.
+        " handle exception
+    ENDTRY.
+
+    TRY.
+        lo_log->add_item( item = l_free_text ).
+      CATCH cx_bali_runtime.
+        " handle exception
+    ENDTRY.
+
+    TRY.
+        cl_bali_log_db=>get_instance( )->save_log( log                        = lo_log
+                                                   assign_to_current_appl_job = abap_true ).
+      CATCH cx_bali_runtime.
+        " handle exception
+    ENDTRY.
+
+    bussiness_logic( app_job_param = it_parameters ).
+  ENDMETHOD.
+
+  METHOD if_apj_rt_value_help_exit~adjust.
+
+  ENDMETHOD.
+
+  METHOD if_apj_rt_job_notif_exit~notify_jt_end.
+  ENDMETHOD.
+
+  METHOD if_apj_rt_job_notif_exit~notify_jt_start.
+  ENDMETHOD.
+
+  METHOD if_apj_jt_check~adjust_metadata.
+  ENDMETHOD.
+
+  METHOD if_apj_jt_check~check_and_adjust.
+    " -------------------------------------------------------------------
+    " Program Declaration
+    " -------------------------------------------------------------------
+    " Program ID-  ZC_stp_GRPosting
+    " Program Title- Goods Receipt Processing - Automate GR in PROJ plant
+    " Created by-    00536840
+    " Creation Date- 10/12/2025
+    " Object ID-     SAPPHO-40549
+    " Description-   Custom Fiori App for Goods Receipt Processing - Automate GR in PROJ plant/Backgroud app
+    " -------------------------------------------------------------------
+    " Modification History
+    " -------------------------------------------------------------------
+    " Date         USERID      REQ#        Transport#     Description
+    " -------------------------------------------------------------------
+    " 10/12/2025  00536840   SAPPHO-40549   DE2K971394, DE2K971392     Initial Development
+    " -------------------------------------------------------------------
+
+
+    IF ct_value IS NOT INITIAL.
+      DATA(lr_plant) = VALUE #( ct_value[ parameter_name = ty_c_app-parameter_name_P ]-low OPTIONAL ).
+      IF lr_plant IS NOT INITIAL.
+        SELECT SINGLE * FROM tvarvc
+          INTO @DATA(lk_plant)
+          WHERE low  = @lr_plant
+            AND name = @ty_c_app-nam_plant
+            AND opti = @ty_c_app-option
+            AND sign = @ty_c_app-sign.
+        IF sy-subrc IS INITIAL.
+          ev_successful = abap_true.
+        ELSE.
+          APPEND INITIAL LINE TO et_msg ASSIGNING FIELD-SYMBOL(<fs_msg>).
+          <fs_msg>-type   = 'E'.
+          <fs_msg>-id     = 'ZSTP_MSG'.
+          <fs_msg>-number = 038.
+        ENDIF.
+      ENDIF.
+      DATA(lr_DOC) = VALUE #( ct_value[ parameter_name = ty_c_app-parameter_name_P ]-low OPTIONAL ).
+      IF lr_DOC IS NOT INITIAL.
+        SELECT SINGLE * FROM tvarvc
+          INTO @DATA(lk_DOC)
+          WHERE low  = @lr_DOC
+            AND name = @ty_c_app-nam_poty
+            AND opti = @ty_c_app-option
+            AND sign = @ty_c_app-sign.
+        IF sy-subrc IS INITIAL.
+          ev_successful = abap_true.
+        ELSE.
+          APPEND INITIAL LINE TO et_msg ASSIGNING <fs_msg>.
+          <fs_msg>-type   = 'E'.
+          <fs_msg>-id     = 'ZSTP_MSG'.
+          <fs_msg>-number = 040.
+        ENDIF.
+      ENDIF.
+      IF lr_plant IS INITIAL AND lr_doc IS INITIAL.
+        ev_successful = abap_true.
+      ENDIF.
+    ELSE.
+      ev_successful = abap_true.
+    ENDIF.
+*    DATA: li_PRA TYPE if_apj_dt_exec_object=>tt_templ_val.
+*    li_PRA = VALUE #( FOR LS IN ct_value ( selname = LS-parameter_name sign = LS-sign option = LS-option low = LS-LOW high = LS-high ) ).
+*     bussiness_logic( app_job_param = li_PRA ).
+  ENDMETHOD.
+
+  METHOD if_apj_jt_check~check_before_schedule.
+    ev_successful = abap_true.
+  ENDMETHOD.
+
+  METHOD if_apj_jt_check~get_additional_parameters.
+  ENDMETHOD.
+
+  METHOD if_apj_jt_check~get_dynamic_properties.
+  ENDMETHOD.
+
+  METHOD if_apj_jt_check~initialize.
+  ENDMETHOD.
+
+  METHOD itab_to_xstring.
+    ASSIGN ir_data_ref->* TO FIELD-SYMBOL(<fs_data>).
+
+    TRY.
+        cl_salv_table=>factory( IMPORTING r_salv_table = DATA(lo_salv)
+                                CHANGING  t_table      = <fs_data> ).
+      CATCH cx_salv_msg.
+        " handle exception
+    ENDTRY.
+    TRY.
+        DATA(li_fcat) = cl_salv_controller_metadata=>get_lvc_fieldcatalog(
+                            r_columns      = lo_salv->get_columns( )
+                            r_aggregations = lo_salv->get_aggregations( ) ).
+        DATA(lo_result) = cl_salv_ex_util=>factory_result_data_table( r_data         = ir_data_ref
+                                                                      t_fieldcatalog = li_fcat ).
+        cl_salv_bs_tt_util=>if_salv_bs_tt_util~transform(
+          EXPORTING xml_version   = if_salv_bs_xml=>version
+                    r_result_data = lo_result
+                    xml_type      = if_salv_bs_xml=>c_type_xlsx
+                    xml_flavour   = if_salv_bs_c_tt=>c_tt_xml_flavour_full
+                    gui_type      = if_salv_bs_xml=>c_gui_type_gui
+          IMPORTING xml           = rv_xstring ).
+      CATCH cx_root INTO DATA(lx). " TODO: variable is assigned but never used (ABAP cleaner)
+        CLEAR rv_xstring.
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD send_mail.
+    " -------------------------------------------------------------------
+    " Program Declaration
+    " -------------------------------------------------------------------
+    " Program ID-  ZC_stp_GRPosting
+    " Program Title- Goods Receipt Processing - Automate GR in PROJ plant
+    " Created by-    00536840
+    " Creation Date- 10/12/2025
+    " Object ID-     SAPPHO-40549
+    " Description-   Custom Fiori App for Goods Receipt Processing - Automate GR in PROJ plant/Backgroud app
+    " -------------------------------------------------------------------
+    " Modification History
+    " -------------------------------------------------------------------
+    " Date         USERID      REQ#        Transport#     Description
+    " -------------------------------------------------------------------
+    " 10/12/2025  00536840   SAPPHO-40549   DE2K971394, DE2K971392     Initial Development
+    " -------------------------------------------------------------------
+
+    DATA lv_xstring TYPE xstring.
+    DATA lv_subject TYPE so_obj_des.
+    DATA li_BODY    TYPE soli_tab.
+    DATA lo_doument TYPE REF TO cl_document_bcs.
+
+    GET REFERENCE OF message INTO DATA(r_data).
+    lv_xstring = itab_to_xstring( r_data ).
+    TRY.
+        DATA(lo_send_request) = cl_bcs=>create_persistent( ).
+      CATCH cx_send_req_bcs.
+        " handle exception
+    ENDTRY.
+    lv_subject = TEXT-s01.
+    DATA(lv_body) = |{ TEXT-b01 }| && cl_abap_char_utilities=>newline &&
+    |{ TEXT-b02 }| && cl_abap_char_utilities=>newline &&
+    |{ TEXT-b03 }|.
+
+    APPEND INITIAL LINE TO li_BODY ASSIGNING FIELD-SYMBOL(<fs_body>).
+    <fs_body> = lv_body.
+
+    DATA(lv_header_line) = |{ TEXT-h01 } { sy-datum }{ sy-uzeit }|.
+
+    cl_bcs_convert=>xstring_to_solix( lv_xstring ).
+
+    TRY.
+        lo_doument = cl_document_bcs=>create_document( i_type    = ty_c_app-raw_type
+                                                       i_subject = lv_subject
+                                                       i_text    = li_BODY ).
+        lo_doument->add_attachment( i_attachment_type    = ty_c_app-xlx_type
+                                    i_attachment_subject = lv_subject
+                                    i_attachment_size    = CONV #( xstrlen( lv_xstring ) )
+                                    i_att_content_hex    = cl_bcs_convert=>xstring_to_solix( lv_xstring )
+                                    i_attachment_header  = VALUE #( ( line = |{ lv_header_line }{ TEXT-hl1 }| ) ) ).
+        TRY.
+            lo_send_request->set_document( lo_doument ).
+          CATCH cx_send_req_bcs.
+            " handle exception
+        ENDTRY.
+        SELECT * FROM tvarvc
+          INTO TABLE @DATA(ik_email)
+          WHERE name = @ty_c_app-nam_email
+            AND opti = @ty_c_app-option
+            AND sign = @ty_c_app-sign.
+        LOOP AT ik_email ASSIGNING FIELD-SYMBOL(<fs_emial>).
+          TRY.
+              lo_send_request->add_recipient( i_recipient = cl_cam_address_bcs=>create_internet_address(
+                                                                i_address_string = CONV #( <fs_emial>-low ) )
+                                              i_express   = abap_true ).
+            CATCH cx_send_req_bcs
+                  cx_address_bcs.
+              " handle exception
+          ENDTRY.
+        ENDLOOP.
+        TRY.
+            lo_send_request->send( i_with_error_screen = abap_true ).
+          CATCH cx_send_req_bcs.
+            " handle exception
+        ENDTRY.
+      CATCH cx_document_bcs.
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD bussiness_logic.
+    " -------------------------------------------------------------------
+    " Program Declaration
+    " -------------------------------------------------------------------
+    " Program ID-  ZC_stp_GRPosting
+    " Program Title- Goods Receipt Processing - Automate GR in PROJ plant
+    " Created by-    00536840
+    " Creation Date- 10/12/2025
+    " Object ID-     SAPPHO-40549
+    " Description-   Custom Fiori App for Goods Receipt Processing - Automate GR in PROJ plant/Backgroud app
+    " -------------------------------------------------------------------
+    " Modification History
+    " -------------------------------------------------------------------
+    " Date         USERID      REQ#        Transport#     Description
+    " -------------------------------------------------------------------
+    " 10/12/2025  00536840   SAPPHO-40549   DE2K971394, DE2K971392     Initial Development
+    " -------------------------------------------------------------------
+
+    DATA lv_delivery TYPE RANGE OF vbeln_vl.
+    DATA lr_matnr    TYPE RANGE OF matnr.
+    DATA lv_plant    TYPE RANGE OF werks_d.
+    DATA lv_matgrp   TYPE RANGE OF matkl.
+    DATA lv_lifnr    TYPE RANGE OF lifnr.
+    DATA lv_wbs      TYPE RANGE OF ps_psp_pnr.
+    DATA lv_DOCTYPE  TYPE RANGE OF mm_purchaseordertype.
+    DATA lr_date     TYPE RANGE OF co_gltrp.
+
+    IF app_job_param IS NOT INITIAL.
+      lv_exmod = VALUE #( app_job_param[ selname = 'EXE_MODE' ]-low OPTIONAL ).
+      DATA(lr_RANGE) = VALUE #( app_job_param[ selname = 'DELIVERY_NUM' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lv_delivery = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                               option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                               ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                                 high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'PLANT' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lv_plant = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                            option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                              ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                                high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'DOC_TYPE' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lv_DOCTYPE = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                              option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                              ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                                high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'MAT_GROUP' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lv_matgrp = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                             option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                             ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                               high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'SUPPLIER' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lv_lifnr = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                            option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                            ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                              high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'WBSELEMENT' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lv_wbs = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                          option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                          ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                            high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'MATERIAL' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lr_matnr = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                            option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                            ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                              high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+        CLEAR lr_range.
+      ENDIF.
+      lr_RANGE = VALUE #( app_job_param[ selname = 'PO_DATE' ] OPTIONAL ).
+      IF lr_RANGE-low IS NOT INITIAL.
+        lr_date = VALUE #( sign   = COND #( WHEN lr_RANGE-sign IS INITIAL THEN 'I' ELSE lr_RANGE-sign )
+                           option = COND #( WHEN lr_RANGE-option IS INITIAL THEN 'EQ' ELSE lr_RANGE-option  )
+                           ( low  = |{ lr_RANGE-low  ALPHA = IN  }|
+                             high = |{ lr_RANGE-high  ALPHA = IN }| ) ).
+      ENDIF.
+      SELECT DISTINCT * FROM zib_stp_goodsreceiptprocessing
+        INTO TABLE  @gt_bussinessdata
+        WHERE DeliveryDocument  IN @lv_delivery
+          AND PurchaseOrderType IN @lv_doctype
+          AND MaterialGroup     IN @lv_matgrp
+          AND Material          IN @lr_matnr
+          AND Plant             IN @lv_plant
+          AND Supplier          IN @lv_lifnr
+          AND WBSElement        IN @lv_wbs
+          AND CreationDate      IN @lr_date.
+    ELSE.
+      SELECT DISTINCT * FROM zib_stp_goodsreceiptprocessing
+        INTO TABLE  @gt_bussinessdata.
+    ENDIF.
+    DATA lv_tabix TYPE sy-tabix VALUE 1.
+    IF gt_bussinessdata IS NOT INITIAL.
+      TRY.
+          DATA(l_free_text) = cl_bali_free_text_setter=>create( severity = if_bali_constants=>c_severity_information
+                                                                text     = TEXT-t04 ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          lo_log->add_item( item = l_free_text ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          cl_bali_log_db=>get_instance( )->save_log( log                        = lo_log
+                                                     assign_to_current_appl_job = abap_true ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+      bapi_call( EXPORTING li_data  = Gt_bussinessdata
+                 IMPORTING et_rturn = DATA(li_retun) ).
+      LOOP AT gt_bussinessdata ASSIGNING FIELD-SYMBOL(<fs_budata>).
+        lv_tabix = sy-tabix.
+
+        IF VALUE #( li_retun[ row = lv_tabix  ]-type OPTIONAL ) <> 'E' AND VALUE #( li_retun[ row = lv_tabix  ]-type OPTIONAL ) <> 'A'.
+          CONTINUE.
+        ENDIF.
+        DATA(lk_retun) = VALUE #( li_retun[ row = lv_tabix ] OPTIONAL ).
+        IF sy-subrc IS INITIAL.
+          APPEND INITIAL LINE TO message ASSIGNING FIELD-SYMBOL(<fs_message>).
+          <fs_message> = CORRESPONDING #( <fs_budata> ).
+          <fs_message>-message = lk_retun-message.
+        ENDIF.
+        CLEAR lk_retun.
+      ENDLOOP.
+    ELSE.
+      TRY.
+          l_free_text = cl_bali_free_text_setter=>create( severity = if_bali_constants=>c_severity_information
+                                                          text     = TEXT-t05 ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          lo_log->add_item( item = l_free_text ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          cl_bali_log_db=>get_instance( )->save_log( log                        = lo_log
+                                                     assign_to_current_appl_job = abap_true ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+    ENDIF.
+    IF message IS NOT INITIAL.
+      send_mail( ).
+      MESSAGE ID 'ZITD_MSG' TYPE 'S' NUMBER '006' INTO DATA(lv_text) ##NEEDED.
+      TRY.
+          l_free_text = cl_bali_free_text_setter=>create( severity = if_bali_constants=>c_severity_status
+                                                          text     = TEXT-t06 ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          lo_log->add_item( item = l_free_text ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          cl_bali_log_db=>get_instance( )->save_log( log                        = lo_log
+                                                     assign_to_current_appl_job = abap_true ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+    ELSE.
+      MESSAGE ID 'ZITD_MSG' TYPE 'E' NUMBER '007' INTO lv_text ##NEEDED.
+
+      TRY.
+
+          l_free_text = cl_bali_free_text_setter=>create( severity = if_bali_constants=>c_severity_status
+                                                          text     = TEXT-t05 ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+
+      TRY.
+          lo_log->add_item( item = l_free_text ).
+        CATCH cx_bali_runtime.
+          " handle exception
+      ENDTRY.
+    ENDIF.
+    COMMIT WORK.
+    TRY.
+        cl_bali_log_db=>get_instance( )->save_log( log                        = lo_log
+                                                   assign_to_current_appl_job = abap_true ).
+      CATCH cx_bali_runtime.
+        " handle exception
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD bapi_call.
+    " -------------------------------------------------------------------
+    " Program Declaration
+    " -------------------------------------------------------------------
+    " Program ID-  ZC_stp_GRPosting
+    " Program Title- Goods Receipt Processing - Automate GR in PROJ plant
+    " Created by-    00536840
+    " Creation Date- 10/12/2025
+    " Object ID-     SAPPHO-40549
+    " Description-   Custom Fiori App for Goods Receipt Processing - Automate GR in PROJ plant/Backgroud app
+    " -------------------------------------------------------------------
+    " Modification History
+    " -------------------------------------------------------------------
+    " Date         USERID      REQ#        Transport#     Description
+    " -------------------------------------------------------------------
+    " 10/12/2025  00536840   SAPPHO-40549   DE2K971394, DE2K971392     Initial Development
+    " -------------------------------------------------------------------
+    DATA lw_goodsmvt_header TYPE bapi2017_gm_head_01.
+    DATA lw_goodsmvt_code   TYPE bapi2017_gm_code.
+
+    DATA li_goodsmvt_item   TYPE TABLE OF bapi2017_gm_item_create.
+
+    lw_goodsmvt_header-pstng_date = sy-datum. "<lfs_matdoc>-budat."sy-datum.
+    lw_goodsmvt_header-doc_date   = sy-datum. "<lfs_matdoc>-bldat."sy-datum.
+    lw_goodsmvt_header-pr_uname   = sy-uname.
+    lw_goodsmvt_code-gm_code      = ty_c_app-code_01.
+    IF li_data IS INITIAL.
+      RETURN.
+    ENDIF.
+    li_goodsmvt_item = VALUE #(
+        FOR lk_item IN li_data
+        ( material             = lk_item-Material
+          plant                = lk_item-Plant
+          stge_loc             = lk_item-StorageLocation
+          move_type            = ty_c_app-bwart_101
+          spec_stock           = COND #( WHEN lk_item-AccountAssignmentCategory = ty_c_app-sobkz_q
+                                         THEN ty_c_app-sobkz_q
+                                         ELSE space )
+          val_type             = lk_item-ValuationType
+          entry_qnt            = COND #( WHEN lk_item-PurchaseOrderType = ty_c_app-poty_zub
+                                         THEN lk_item-ActualDeliveryQuantity
+                                         ELSE lk_item-OrderQuantity ) " Consumption Quantity
+          entry_uom            = lk_item-PurchaseOrderQuantityUnit
+          entry_uom_iso        = lk_item-PurchaseOrderQuantityUnit
+          item_text            = lk_item-ProductName
+          po_number            = lk_item-PurchaseOrder
+          po_item              = lk_item-PurchaseOrderItem
+          deliv_numb_to_search = lk_item-DeliveryDocument
+          deliv_item_to_search = lk_item-DeliveryDocumentItem
+
+          mvt_ind              = ty_c_app-kzbew_b
+          wbs_elem             = COND #( WHEN lk_item-AccountAssignmentCategory = ty_c_app-sobkz_q
+                                         THEN lk_item-WBSElement
+                                         ELSE space )
+          activity             = 10
+          "|{ lk_item-WBSElementInternalID ALPHA = OUT  }|
+                    ) ).
+    DELETE ADJACENT DUPLICATES FROM li_goodsmvt_item.
+    CALL FUNCTION 'BAPI_GOODSMVT_CREATE' DESTINATION 'NONE'
+      EXPORTING goodsmvt_header  = lw_goodsmvt_header
+                goodsmvt_code    = lw_goodsmvt_code
+                testrun          = lv_exmod
+      IMPORTING
+                materialdocument = e_materialdocument
+                matdocumentyear  = e_matdocumentyear
+      TABLES    goodsmvt_item    = li_goodsmvt_item
+                return           = ET_rturn.
+
+    IF lv_exmod IS INITIAL.
+      CALL FUNCTION 'BAPI_TRANSACTION_COMMIT' DESTINATION 'NONE'
+        EXPORTING wait = 'X'.
+    ELSE.
+      CALL FUNCTION 'BAPI_TRANSACTION_ROLLBACK' DESTINATION 'NONE'.
+    ENDIF.
+  ENDMETHOD.
+
+ENDCLASS.
